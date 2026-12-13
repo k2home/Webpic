@@ -51,6 +51,16 @@
     .gallery-card:hover { transform: scale(1.02); border-color: #555; }
     .gallery-card .name { font-size: 1rem; font-weight: 600; margin-bottom: 0.3rem; }
     .gallery-card .meta { color: #999; font-size: 0.8rem; }
+    .gallery-card .desc { color: #999; font-size: 0.8rem; margin-bottom: 0.35rem; }
+
+    /* Beschreibender Text unter der Überschrift (Galerie-Seite) */
+    #gallery-desc {
+      color: #999;
+      font-size: 0.85rem;
+      margin-bottom: 0.75rem;
+      display: none;
+      max-width: 70ch;
+    }
 
     #grid {
       display: grid;
@@ -123,6 +133,8 @@
     <button id="scan" style="display:none">Neu scannen</button>
   </header>
 
+  <p id="gallery-desc"></p>
+
   <div id="error"></div>
   <div id="overview"></div>
   <div id="grid"></div>
@@ -182,7 +194,9 @@
         const a = document.createElement('a');
         a.className = 'gallery-card';
         a.href = '/' + g.slug + '/';
-        a.innerHTML = `<div class="name">${escapeHtml(g.slug)}</div><div class="meta">${g.count} Bilder</div>`;
+        a.innerHTML = `<div class="name">${escapeHtml(g.displayName)}</div>` +
+          (g.description ? `<div class="desc">${escapeHtml(g.description)}</div>` : '') +
+          `<div class="meta">${g.count} Bilder</div>`;
         overview.appendChild(a);
       }
     }
@@ -202,6 +216,23 @@
         cell.innerHTML = `<img loading="lazy" src="${BASE}thumb/${img.id}" alt="${escapeHtml(img.name)}"><div class="meta">${escapeHtml(shortName(img.name))} · ${formatSize(img.size)}</div>`;
         cell.addEventListener('click', () => openViewer(img));
         grid.appendChild(cell);
+      }
+    }
+
+    // Galerie-Kopf: Anzeigename als Überschrift + Browser-Tab-Titel,
+    // Beschreibung als kleiner Text unter der Überschrift.
+    async function loadGalleryInfo() {
+      const res = await fetch('/api/galleries');
+      if (!res.ok) return;
+      const galleries = await res.json();
+      const g = galleries.find((x) => x.slug === parts[0]);
+      if (!g) return;
+      document.querySelector('header h1').textContent = g.displayName;
+      document.title = 'Webpic – ' + g.displayName;
+      const desc = document.getElementById('gallery-desc');
+      if (g.description) {
+        desc.textContent = g.description;
+        desc.style.display = 'block';
       }
     }
 
@@ -243,6 +274,7 @@
     });
 
     if (isGallery) {
+      loadGalleryInfo();
       loadImages();
     } else {
       loadOverview();

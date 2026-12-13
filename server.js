@@ -33,8 +33,13 @@ function loadConfig() {
       process.exit(1);
     }
     const imageDir = path.resolve(g.imageDir);
+    // Anzeigename/Beschreibung sind optional; ohne Anzeigename wird der slug verwendet
+    const displayName = typeof g.displayName === 'string' && g.displayName.trim() ? g.displayName.trim() : g.slug;
+    const description = typeof g.description === 'string' ? g.description.trim() : '';
     return {
       slug: g.slug,
+      displayName,
+      description,
       imageDir,
       // Generierte Dateien liegen im Galerie-Ordner selbst (thumb/ + preview/)
       thumbDir: path.join(imageDir, 'thumb'),
@@ -200,6 +205,8 @@ function buildGalleryRouter(gallery) {
 app.get('/api/galleries', (req, res) => {
   const list = config.galleries.map((g) => ({
     slug: g.slug,
+    displayName: g.displayName,
+    description: g.description,
     count: scanImages(g).length,
   }));
   res.json(list);

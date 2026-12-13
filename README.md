@@ -29,9 +29,16 @@ mit dem Galerie-Wizard ein:
 ~/.local/share/webpic/add-gallery.sh
 ```
 
-Der Wizard fragt pro Galerie den **Namen** (erreichbar unter `/<name>/`) und
-den **Bildpfad** ab und trägt sie in die `config.json` ein. Der Service wird
-automatisch neu gestartet – die Galerie ist sofort erreichbar.
+Der Wizard fragt pro Galerie den **technischen Namen** (erreichbar unter
+`/<name>/`) und den **Bildpfad** ab, optional auch einen **Anzeigennamen**
+(erscheint in der Überschrift und im Browser-Tab) und eine kleine
+**Beschreibung** – und trägt sie in die `config.json` ein. Der Service wird
+automatisch neu gestartet – die Galerie ist sofort erreichbar. Bestehende
+Galerien lassen sich danach jederzeit mit dem Galerie-Editor anpassen:
+
+```bash
+~/.local/share/webpic/edit-gallery.sh
+```
 
 > Alternative ohne `curl | bash`: Repo manuell klonen und lokal installieren:
 >
@@ -59,6 +66,9 @@ timestampiertes Backup der config angelegt (z. B.
 ## Features
 
 - Mehrere Galerien in einem Server-Prozess, jede unter eigenem Sub-Pfad (`/<name>/`)
+- Jede Galerie hat einen technischen Namen, optional einen **Anzeigennamen**
+  (Überschrift + Browser-Tab-Titel) und eine kleine **Beschreibung** (Text unter
+  der Überschrift bzw. auf der Galerie-Karte der Übersicht)
 - Kompakte Grid-Übersicht mit 400px-Thumbnails (werden vom Server selbst erzeugt)
 - Die generierten Dateien liegen direkt im Galerie-Ordner: `thumb/` (400px) und
   `preview/` (1000px) – der Galerie-Ordner muss dafür beschreibbar sein
@@ -75,6 +85,7 @@ timestampiertes Backup der config angelegt (z. B.
 |---|---|
 | `curl -fsSL …/install.sh \| bash` | One-Click-Installation (Port abfragen, Service einrichten) |
 | `~/.local/share/webpic/add-gallery.sh` | Galerie-Wizard (Neue Galerie anlegen) |
+| `~/.local/share/webpic/edit-gallery.sh` | Galerie-Editor: Einstellungen bestehender Galerien ändern (Name, Pfad, Anzeigename, Beschreibung) |
 | `~/.local/share/webpic/update.sh` | Update: neuester Stand, Galerien bleiben erhalten, Config wird übersetzt |
 | `systemctl --user start webpic.service` | Dienst starten |
 | `systemctl --user stop webpic.service` | Dienst stoppen |
@@ -86,20 +97,35 @@ Bilder-Formate: `.jpg` `.jpeg` `.png` `.webp` `.gif` `.bmp` `.tif` `.tiff` `.avi
 
 ### config.json
 
-Der Wizard schreibt die Galerien hier ein (manuell editierbar, dann Service
-neu starten):
+Die Wizard- und Editor-Skripte schreiben die Galerien hier (manuell
+editierbar, dann Service neu starten):
 
 ```json
 {
   "port": 8420,
+  "configVersion": 2,
   "galleries": [
-    { "slug": "hochzeitsbilder", "imageDir": "/pfad/zur/hochzeit" },
+    {
+      "slug": "hochzeitsbilder",
+      "imageDir": "/pfad/zur/hochzeit",
+      "displayName": "Hochzeitsbilder",
+      "description": "Alle Fotos von unserer Hochzeit im Juni 2024"
+    },
     { "slug": "bilder-vom-wochenende", "imageDir": "/pfad/zu/bildern" }
   ]
 }
 ```
 
-Namen (Slugs): nur `a-z`, `0-9`, Bindestrich – nicht am Anfang/Ende.
+- `slug` (technischer Name, URL-Pfad): nur `a-z`, `0-9`, Bindestrich – nicht
+  am Anfang/Ende
+- `imageDir`: Ordner der Bilder (wird vom Server beschrieben: `thumb/`, `preview/`)
+- `displayName` (optional): normaler Name für Überschrift und Browser-Tab –
+  ohne Angabe wird der technische Name verwendet
+- `description` (optional): kleiner Text unter der Überschrift der Galerie
+  und auf der Karte in der Übersicht
+
+Bequemer als manuelles Editieren: `edit-gallery.sh` (listet alle Galerien,
+ändert die Auswahl, startet den Service neu).
 
 ## technische Details
 
@@ -109,7 +135,11 @@ Namen (Slugs): nur `a-z`, `0-9`, Bindestrich – nicht am Anfang/Ende.
   `~/.local/share/webpic` (überschreibbar via `WEBPIC_DIR`), fragt den Port ab,
   `npm install`, systemd-User-Unit + Start. Keine Galerien.
 - `add-gallery.sh` – interaktiver Wizard: Slug-Validierung, Pfad-Prüfung,
-  Eintrag in `config.json`, Service-Neustart.
+  optional Anzeigename + Beschreibung, Eintrag in `config.json`, Service-Neustart.
+- `edit-gallery.sh` – interaktiver Editor: listet alle bestehenden Galerien
+  (Auswahl per Nummer), ändert slug/imageDir/displayName/description der
+  Auswahl (mit Validierung; `-` löscht optionale Felder, unbekannte Felder
+  bleiben erhalten), Service-Neustart.
 - `update.sh` – In-Place-Update: Backup der `config.json`, `git pull`,
   `npm install`, Config-Übersetzung via `migrate-config.js`, Service-Neustart.
   Bestehende Galerien bleiben immer erhalten.
@@ -125,8 +155,11 @@ Namen (Slugs): nur `a-z`, `0-9`, Bindestrich – nicht am Anfang/Ende.
   Bild-IDs sind base64url-kodierte relative Pfade – Pfad-Traversal-Aufgreife
   außerhalb des Galerie-Ordners werden blockiert.
 - `public/index.html` – die komplette Webseite (HTML/CSS/JS, kein Build-Schritt);
-  rendiert unter `/` die Galerien-Übersicht und unter `/<slug>/` die Bild-Galerie
+  rendert unter `/` die Galerien-Übersicht (Karten mit Anzeigename +
+  Beschreibung) und unter `/<slug>/` die Bild-Galerie mit Anzeigename als
+  Überschrift, Browser-Tab-Titel und Beschreibungstext
 - API pro Galerie: `GET /<slug>/api/images`, `POST /<slug>/api/scan`,
   `GET /<slug>/thumb/:id` (400px), `GET /<slug>/preview/:id` (1000px),
   `GET /<slug>/img/:id` (Original), `GET /<slug>/download/:id`
-- Global: `GET /api/galleries` (Liste aller Galerien mit Bildanzahl)
+- Global: `GET /api/galleries` (Liste aller Galerien mit slug, displayName,
+  description und Bildanzahl)

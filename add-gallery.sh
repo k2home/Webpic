@@ -53,12 +53,19 @@ while true; do
   break
 done
 
+# --- Optional: Anzeigename und Beschreibung (Enter = leer lassen) ---
+read -rp "Anzeigename der Galerie (erscheint in der Überschrift & im Browser-Tab) [Enter = technischer Name]: " DISPLAY_NAME
+read -rp "Beschreibung der Galerie (kleiner Text unter der Überschrift) [Enter = keine]: " DESCRIPTION
+
 # --- Galerie in config.json eintragen (JSON sicher mit node) ---
-SLUG="$SLUG" IMAGE_DIR="$IMAGE_DIR" node -e '
+SLUG="$SLUG" IMAGE_DIR="$IMAGE_DIR" DISPLAY_NAME="$DISPLAY_NAME" DESCRIPTION="$DESCRIPTION" node -e '
   const fs = require("fs");
   const cfg = JSON.parse(fs.readFileSync("config.json", "utf8"));
   cfg.galleries = cfg.galleries || [];
-  cfg.galleries.push({ slug: process.env.SLUG, imageDir: process.env.IMAGE_DIR });
+  const entry = { slug: process.env.SLUG, imageDir: process.env.IMAGE_DIR };
+  if (process.env.DISPLAY_NAME.trim()) entry.displayName = process.env.DISPLAY_NAME.trim();
+  if (process.env.DESCRIPTION.trim()) entry.description = process.env.DESCRIPTION.trim();
+  cfg.galleries.push(entry);
   fs.writeFileSync("config.json", JSON.stringify(cfg, null, 2) + "\n");
 '
 
