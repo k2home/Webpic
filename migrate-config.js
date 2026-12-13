@@ -26,10 +26,10 @@ const MIGRATIONS = {
   //   - 'name'/'id' statt 'slug', 'path'/'dir'/'images'/'imagesDir' statt 'imageDir'
   //   - fehlender port → 8420, '~'-Pfade → expandieren
   1(cfg) {
-    const out = {
-      port: Number(cfg.port) || 8420,
-      galleries: [],
-    };
+    // Unbekannte Top-Level-Felder (z. B. bindAddress) bleiben erhalten
+    const out = { ...cfg };
+    out.port = Number(cfg.port) || 8420;
+    out.galleries = [];
     const list = Array.isArray(cfg.galleries) ? cfg.galleries : [];
     const warnings = [];
     for (const g of list) {

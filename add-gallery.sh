@@ -72,6 +72,13 @@ SLUG="$SLUG" IMAGE_DIR="$IMAGE_DIR" DISPLAY_NAME="$DISPLAY_NAME" DESCRIPTION="$D
 echo ""
 echo "Galerie '/$SLUG' → $IMAGE_DIR eingetragen."
 
+# --- Alle Bilder der neuen Galerie einmal durchgearbeitet:
+# Thumbnails (400px) + Großbild-Vorschauen (1000px) werden jetzt schon
+# erzeugt, mit Fortschrittsanzeige pro Bild – damit die Galerie sofort
+# vollständig angezeigt werden kann. Einzelne Fehler sind unkritisch:
+# der Server erzeugt sie beim Anzeigen erneut automatisch.
+node generate-images.js "$SLUG" || echo "Hinweis: Nicht alle Bilder konnten erzeugt werden – siehe Ausgabe oben."
+
 # --- Service neu starten, damit die neue Galerie geladen wird ---
 PORT=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.json","utf8")).port || 8420)')
 if systemctl --user restart webpic.service 2>/dev/null; then

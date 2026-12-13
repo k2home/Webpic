@@ -6,8 +6,9 @@
 #
 # Dieses Skript installiert ALLE Abhängigkeiten selbstständig (git,
 # Node.js + npm – per System-Paketmanager oder, falls nötig, als
-# offizieller Node.js-Binary nach ~/.local), holt das Repo, fragt nur
-# den Port ab und richtet den systemd-User-Service ein.
+# offizieller Node.js-Binary nach ~/.local), holt das Repo, fragt den
+# Port und optional die Bind-Adresse für externen Zugriff (IP oder
+# Domain) ab und richtet den systemd-User-Service ein.
 # Galerien werden NICHT angelegt – das macht danach ./add-gallery.sh.
 set -euo pipefail
 
@@ -116,22 +117,58 @@ else
 fi
 cd "$INSTALL_DIR"
 
-# --- 3. Port abfragen (funktioniert auch bei curl | bash via /dev/tty) ---
+# --- 3. Port und Bind-Adresse abfragen (funktioniert auch bei curl | bash via /dev/tty) ---
 PORT=""
 if [ -e /dev/tty ] && [ -r /dev/tty ]; then
   read -rp "Port [8420]: " PORT </dev/tty || true
 fi
 PORT="${PORT:-8420}"
 
+BIND_ADDRESS=""
+if [ -e /dev/tty ] && [ -r /dev/tty ]; then
+  read -rp "Bind-Adresse für externen Zugriff (IP oder Domain) [Enter = 127.0.0.1, nur lokal]: " BIND_ADDRESS </dev/tty || true
+fi
+if [ -n "$BIND_ADDRESS" ]; then
+  # Adresse prüfen: IP ist ok, Domain muss auflösbar sein.
+  # Nicht auflösbar → Warnung (wird trotzdem übernommen; der Server
+  # startet erst, wenn die Auflösung funktioniert).
+  # Ungültige Schreibweise → Abbruch.
+  CHECK_OUT=$(node check-host.js "$BIND_ADDRESS" 2>&1) && CHECK_RC=0 || CHECK_RC=$?
+  if [ "$CHECK_RC" -eq 2 ]; then
+    echo "  Warnung: '$BIND_ADDRESS' ist (noch) nicht auflösbar – der Server startet erst, wenn die Auflösung funktioniert."
+  elif [ "$CHECK_RC" -ne 0 ]; then
+    echo "FEHLER: $CHECK_OUT"
+    echo "Installation abgebrochen."
+    exit 1
+  fi
+  if [ "$BIND_ADDRESS" != "127.0.0.1" ] && [ "$BIND_ADDRESS" != "localhost" ]; then
+    echo "  Hinweis: Der Server lauscht dann auf $BIND_ADDRESS und ist im Netzwerk erreichbar."
+    echo "  Webpic hat keine Authentifizierung – nur im vertrauten Netzwerk nutzen oder"
+    echo "  einen Reverse-Proxy (z. B. Caddy/nginx) mit Absicherung davor stellen."
+  fi
+fi
+
 # --- 4. config.json anlegen (nur wenn nicht vorhanden, keine Galerien) ---
 if [ ! -f config.json ]; then
-  PORT="$PORT" node -e '
+  PORT="$PORT" BIND_ADDRESS="$BIND_ADDRESS" node -e '
     const fs = require("fs");
-    fs.writeFileSync("config.json", JSON.stringify({ port: Number(process.env.PORT), galleries: [] }, null, 2) + "\n");
+    const cfg = { port: Number(process.env.PORT), galleries: [] };
+    if (process.env.BIND_ADDRESS) cfg.bindAddress = process.env.BIND_ADDRESS;
+    fs.writeFileSync("config.json", JSON.stringify(cfg, null, 2) + "\n");
   '
-  echo "config.json angelegt (Port $PORT, noch keine Galerien)"
+  echo "config.json angelegt (Port $PORT${BIND_ADDRESS:+, Bind-Adresse $BIND_ADDRESS}, noch keine Galerien)"
 else
   echo "config.json vorhanden – wird nicht überschrieben."
+  if [ -n "$BIND_ADDRESS" ]; then
+    # Bind-Adresse wird auch bei bestehender config übernommen
+    BIND_ADDRESS="$BIND_ADDRESS" node -e '
+      const fs = require("fs");
+      const cfg = JSON.parse(fs.readFileSync("config.json", "utf8"));
+      cfg.bindAddress = process.env.BIND_ADDRESS;
+      fs.writeFileSync("config.json", JSON.stringify(cfg, null, 2) + "\n");
+    '
+    echo "Bind-Adresse in config.json gesetzt: $BIND_ADDRESS"
+  fi
 fi
 
 # --- 5. Abhängigkeiten installieren (npm-Pakete: express, sharp) ---
@@ -161,7 +198,7 @@ EOF
 if systemctl --user daemon-reload 2>/dev/null && systemctl --user enable --now webpic.service 2>/dev/null; then
   echo ""
   echo "=== Fertig ==="
-  echo "Webpic läuft als systemd-User-Service unter: http://127.0.0.1:$PORT"
+  echo "Webpic läuft als systemd-User-Service unter: http://${BIND_ADDRESS:-127.0.0.1}:$PORT"
   echo "Logs:  journalctl --user -u webpic.service -f"
   echo "Galerie anlegen:  $INSTALL_DIR/add-gallery.sh"
   echo "Update:           $INSTALL_DIR/update.sh"

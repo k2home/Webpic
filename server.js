@@ -3,7 +3,10 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const sharp = require('sharp');
+const dns = require('dns');
+const net = require('net');
+// Gemeinsame Bild-Logik (Scan, Auflösung, Thumbnail-/Vorschau-Erzeugung)
+const { scanImages, resolveImage, ensureDerived } = require('./lib/images');
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const PAGE_PATH = path.join(__dirname, 'public', 'index.html');
@@ -16,7 +19,7 @@ function loadConfig() {
   // (Übersichtsseite mit 0 Galerien); Galerien kommen per add-gallery.sh dazu.
   if (!fs.existsSync(CONFIG_PATH)) {
     console.warn('Keine config.json gefunden – starte ohne Galerien. Galerie anlegen: ./add-gallery.sh');
-    return { port: 8420, galleries: [] };
+    return { port: 8420, bindAddress: '127.0.0.1', galleries: [] };
   }
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   const galleries = (cfg.galleries || []).map((g, i) => {
@@ -55,95 +58,16 @@ function loadConfig() {
     }
     seen.add(g.slug);
   }
-  return { port: cfg.port || 8420, galleries };
+  // Bind-Adresse: ohne Feld (oder leer) nur lokal; sonst IP oder Domain
+  // (wird beim Start aufgelöst – siehe startServer)
+  const bindAddress = typeof cfg.bindAddress === 'string' && cfg.bindAddress.trim()
+    ? cfg.bindAddress.trim()
+    : '127.0.0.1';
+  return { port: cfg.port || 8420, bindAddress, galleries };
 }
 
 const config = loadConfig();
 const app = express();
-
-const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif']);
-const THUMB_SIZE = 400;
-const PREVIEW_SIZE = 1000;
-
-// Alle Bilder in einem Galerie-Ordner (rekursiv) einsammeln
-function scanImages(gallery) {
-  const results = [];
-  const GENERATED_DIRS = new Set(['thumb', 'preview']);
-  function walk(dir, isRoot) {
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        // Generierte Ordner an der Galerie-Wurzel überspringen
-        if (!(isRoot && GENERATED_DIRS.has(entry.name))) walk(full, false);
-      } else if (IMAGE_EXT.has(path.extname(entry.name).toLowerCase())) {
-        try {
-          const st = fs.statSync(full);
-          const rel = path.relative(gallery.imageDir, full);
-          results.push({
-            id: Buffer.from(rel).toString('base64url'),
-            name: rel,
-            size: st.size,
-            mtime: st.mtimeMs,
-          });
-        } catch { /* Datei vanished zwischen listing und stat */ }
-      }
-    }
-  }
-  walk(gallery.imageDir, true);
-  results.sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  return results;
-}
-
-// ID (base64url des relativen Pfads) sicher zu einem Pfad INNERHALB des Galerie-Ordners auflösen
-function resolveImage(gallery, id) {
-  let rel;
-  try {
-    rel = Buffer.from(id, 'base64url').toString('utf8');
-  } catch {
-    return null;
-  }
-  const target = path.resolve(gallery.imageDir, rel);
-  const root = gallery.imageDir + path.sep;
-  if (!target.startsWith(root)) return null;
-  return target;
-}
-
-// Pfade der generierten Dateien: im Galerie-Ordner selbst (thumb/ bzw. preview/),
-// Unterordner-Struktur wird gespiegelt. z. B. ring.jpg → thumb/ring.webp und preview/ring-1000.webp
-function derivedPath(gallery, img, kind) {
-  const parsed = path.parse(img.name);
-  const suffix = kind === 'preview' ? '-1000.webp' : '.webp';
-  const baseDir = kind === 'preview' ? gallery.previewDir : gallery.thumbDir;
-  return path.join(baseDir, parsed.dir, parsed.name + suffix);
-}
-
-// Bei Bedarf erzeugen; neu erzeugen, wenn das Original neuer ist als die generierte Datei
-async function ensureDerived(gallery, img, kind) {
-  const target = resolveImage(gallery, img.id);
-  if (!target) return null;
-  const st = fs.statSync(target);
-  const dest = derivedPath(gallery, img, kind);
-  if (fs.existsSync(dest) && fs.statSync(dest).mtimeMs >= st.mtimeMs) return dest;
-  const size = kind === 'preview' ? PREVIEW_SIZE : THUMB_SIZE;
-  try {
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    await sharp(target)
-      .rotate()
-      .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toFile(dest);
-    return dest;
-  } catch (err) {
-    console.error(`${kind} fehlgeschlagen für ${gallery.slug}/${img.name}: ${err.message}`);
-    return null;
-  }
-}
 
 // Router für eine einzelne Galerie (schließt über die Galerie ein)
 function buildGalleryRouter(gallery) {
@@ -220,9 +144,41 @@ for (const g of config.galleries) {
   app.use('/' + g.slug, buildGalleryRouter(g));
 }
 
-app.listen(config.port, '127.0.0.1', () => {
-  console.log(`Webpic läuft auf http://127.0.0.1:${config.port}`);
-  for (const g of config.galleries) {
-    console.log(`  /${g.slug}  →  ${g.imageDir}`);
+// Bind-Adresse: IP direkt lauschen; bei einer Domain auflösen und die
+// aufgelöste IP lauschen. Ohne bindAddress ist der Standard 127.0.0.1 (nur lokal).
+function startServer() {
+  const host = config.bindAddress;
+  const start = (bindHost) => {
+    const server = app.listen(config.port, bindHost);
+    server.on('error', (err) => {
+      console.error(`Webpic konnte auf ${bindHost}:${config.port} nicht lauschen: ${err.message}`);
+      console.error('Bitte Bind-Adresse in der config.json (feld "bindAddress") prüfen.');
+      process.exit(1);
+    });
+    server.on('listening', () => {
+      const addr = server.address().address;
+      const local = addr === '127.0.0.1' || addr === '::1';
+      console.log(`Webpic lauscht auf ${addr}:${config.port}`);
+      if (!local) {
+        console.log('  Hinweis: im Netzwerk erreichbar – ohne Authentifizierung!');
+        console.log('  Nur im vertrauten Netzwerk nutzen oder Reverse-Proxy mit Absicherung davor stellen.');
+      }
+      for (const g of config.galleries) {
+        console.log(`  /${g.slug}  →  ${g.imageDir}`);
+      }
+    });
+  };
+  if (net.isIP(host)) {
+    start(host);
+  } else {
+    dns.lookup(host, (err, addr) => {
+      if (err) {
+        console.error(`Bind-Adresse '${host}' ist nicht auflösbar – der Server startet nicht.`);
+        process.exit(1);
+      }
+      start(addr);
+    });
   }
-});
+}
+
+startServer();
