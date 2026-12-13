@@ -19,9 +19,11 @@ systemd-User-Service ein und startet ihn:
 curl -fsSL https://raw.githubusercontent.com/k2home/Webpic/main/install.sh | bash
 ```
 
-Das Skript fragt nur den **Port** ab (Standard: 8420) und legt **keine
-Galerien** an. Nach der Installation richtest du deine Galerien mit dem
-Galerie-Wizard ein:
+Das Skript fragt nur den **Port** ab (Standard: 8420), installiert alle
+Abhängigkeiten selbstständig (git, Node.js + npm – per Paketmanager oder,
+falls nötig, als offizieller Node.js-Binary nach `~/.local`) und legt
+**keine** Galerien an. Nach der Installation richtest du deine Galerien
+mit dem Galerie-Wizard ein:
 
 ```bash
 ~/.local/share/webpic/add-gallery.sh
@@ -38,6 +40,21 @@ automatisch neu gestartet – die Galerie ist sofort erreichbar.
 > cd Webpic
 > ./install.sh
 > ```
+
+## Update
+
+Eine bestehende Installation (inkl. aller Galerien) lässt sich mit einem
+Befehl aktualisieren:
+
+```bash
+~/.local/share/webpic/update.sh
+```
+
+Das Skript holt den neuesten Stand, aktualisiert die npm-Abhängigkeiten
+und übersetzt die `config.json` bei Formatänderungen ins aktuelle Format –
+bestehende Galerien bleiben dabei immer erhalten. Vorher wird ein
+timestampiertes Backup der config angelegt (z. B.
+`config.json.backup-20261214-001500`).
 
 ## Features
 
@@ -58,6 +75,7 @@ automatisch neu gestartet – die Galerie ist sofort erreichbar.
 |---|---|
 | `curl -fsSL …/install.sh \| bash` | One-Click-Installation (Port abfragen, Service einrichten) |
 | `~/.local/share/webpic/add-gallery.sh` | Galerie-Wizard (Neue Galerie anlegen) |
+| `~/.local/share/webpic/update.sh` | Update: neuester Stand, Galerien bleiben erhalten, Config wird übersetzt |
 | `systemctl --user start webpic.service` | Dienst starten |
 | `systemctl --user stop webpic.service` | Dienst stoppen |
 | `systemctl --user restart webpic.service` | Nach Config-Änderung neu starten |
@@ -85,11 +103,20 @@ Namen (Slugs): nur `a-z`, `0-9`, Bindestrich – nicht am Anfang/Ende.
 
 ## technische Details
 
-- `install.sh` – One-Click-Installation: klont/aktualisiert das Repo nach
+- `install.sh` – One-Click-Installation: installiert alle Abhängigkeiten
+  selbstständig (git + Node.js/npm per Paketmanager oder offizieller Binary
+  nach `~/.local`), klont/aktualisiert das Repo nach
   `~/.local/share/webpic` (überschreibbar via `WEBPIC_DIR`), fragt den Port ab,
   `npm install`, systemd-User-Unit + Start. Keine Galerien.
 - `add-gallery.sh` – interaktiver Wizard: Slug-Validierung, Pfad-Prüfung,
   Eintrag in `config.json`, Service-Neustart.
+- `update.sh` – In-Place-Update: Backup der `config.json`, `git pull`,
+  `npm install`, Config-Übersetzung via `migrate-config.js`, Service-Neustart.
+  Bestehende Galerien bleiben immer erhalten.
+- `migrate-config.js` – übersetzt die `config.json` in das aktuelle Format
+  (versionsbasierte Migrationen über das Feld `configVersion`). Alte
+  Schreibweisen (`name`/`path`/`dir` statt `slug`/`imageDir`, `~`-Pfade)
+  werden übersetzt; unbekannte Felder bleiben erhalten.
 - `server.js` – Express-Server; pro Galerie ein Sub-Router unter `/<slug>/`.
   Thumbnails (max. 400 px) und Großbild-Vorschau (max. 1000 px) werden mit
   [sharp](https://sharp.pixelplumbing.com/) als WebP erzeugt und liegen im

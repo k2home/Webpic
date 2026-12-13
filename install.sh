@@ -4,8 +4,10 @@
 # Aufruf (z. B. aus dem README):
 #   curl -fsSL https://raw.githubusercontent.com/k2home/Webpic/main/install.sh | bash
 #
-# This Skript holt das Repo, fragt nur den Port ab, installiert die
-# Abhängigkeiten und richtet den systemd-User-Service ein.
+# Dieses Skript installiert ALLE Abhängigkeiten selbstständig (git,
+# Node.js + npm – per System-Paketmanager oder, falls nötig, als
+# offizieller Node.js-Binary nach ~/.local), holt das Repo, fragt nur
+# den Port ab und richtet den systemd-User-Service ein.
 # Galerien werden NICHT angelegt – das macht danach ./add-gallery.sh.
 set -euo pipefail
 
@@ -14,7 +16,96 @@ INSTALL_DIR="${WEBPIC_DIR:-$HOME/.local/share/webpic}"
 
 echo "=== Webpic Installation ==="
 
-# --- 1. Repo holen (neu klonen oder aktualisieren) ---
+# sudo nur wenn nötig und verfügbar (der Node.js-Binary-Fallback läuft ohne sudo)
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+  SUDO="sudo"
+fi
+
+# --- 1. Abhängigkeiten selbstständig installieren ---
+
+# Ein Kommando per System-Paketmanager nachinstallieren (falls einer existiert)
+ensure_cmd() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  echo "  '$1' fehlt – Versuch der Installation..."
+  if command -v apt-get >/dev/null 2>&1; then
+    $SUDO apt-get update -qq && $SUDO apt-get install -y "$1" && return 0
+  elif command -v dnf >/dev/null 2>&1; then
+    $SUDO dnf install -y "$1" && return 0
+  elif command -v pacman >/dev/null 2>&1; then
+    $SUDO pacman -S --noconfirm "$1" && return 0
+  elif command -v zypper >/dev/null 2>&1; then
+    $SUDO zypper --non-interactive install "$1" && return 0
+  elif command -v apk >/dev/null 2>&1; then
+    $SUDO apk add "$1" && return 0
+  fi
+  return 1
+}
+
+# nodejs+npm per Paketmanager installieren. Distro-Pakete sind manchmal
+# für sharp zu alt – dann greift der Binary-Fallback in ensure_node.
+pm_install_node() {
+  if command -v apt-get >/dev/null 2>&1; then
+    $SUDO apt-get update -qq && $SUDO apt-get install -y nodejs npm && return 0
+  elif command -v dnf >/dev/null 2>&1; then
+    $SUDO dnf install -y nodejs npm && return 0
+  elif command -v pacman >/dev/null 2>&1; then
+    $SUDO pacman -S --noconfirm nodejs && return 0   # npm ist bei nodejs enthalten
+  elif command -v zypper >/dev/null 2>&1; then
+    $SUDO zypper --non-interactive install nodejs && return 0
+  elif command -v apk >/dev/null 2>&1; then
+    $SUDO apk add nodejs npm && return 0
+  fi
+  return 1
+}
+
+ensure_node() {
+  if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+    echo "Node.js $(node --version) und npm sind schon installiert – nichts zu tun."
+    return 0
+  fi
+  echo "Node.js/npm fehlt – Versuch der Installation..."
+  if pm_install_node 2>/dev/null; then
+    local major
+    major=$(node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/' || echo 0)
+    if [ "${major:-0}" -ge 20 ] && command -v npm >/dev/null 2>&1; then
+      echo "Node.js $(node --version) per Paketmanager installiert."
+      return 0
+    fi
+    echo "  Distro-Node.js ist zu alt oder unvollständig – offizieller Binary wird versucht."
+  fi
+  # Fallback: offizieller Node.js-Binary nach ~/.local (sudo-frei)
+  local arch
+  case "$(uname -m)" in
+    x86_64)         arch="x64" ;;
+    aarch64|arm64)  arch="arm64" ;;
+    *) echo "FEHLER: Für $(uname -m) gibt es keinen Node.js-Binary."; return 1 ;;
+  esac
+  local ver
+  ver=$(curl -fsSL https://nodejs.org/dist/index.json | grep -oE '"version":"v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 | cut -d'"' -f4 || true)
+  if [ -z "$ver" ]; then
+    echo "FEHLER: Konnte die aktuelle Node.js-Version nicht ermitteln."
+    return 1
+  fi
+  local dir="$HOME/.local/share/nodejs"
+  local tmp
+  tmp=$(mktemp -d)
+  echo "Lade Node.js $ver herunter (linux-$arch)..."
+  curl -fsSL "https://nodejs.org/dist/$ver/node-$ver-linux-$arch.tar.xz" -o "$tmp/node.tar.xz"
+  mkdir -p "$dir" "$HOME/.local/bin"
+  tar -xJf "$tmp/node.tar.xz" -C "$dir" --strip-components=1
+  rm -rf "$tmp"
+  ln -sf "$dir/bin/node" "$HOME/.local/bin/node"
+  ln -sf "$dir/bin/npm"  "$HOME/.local/bin/npm"
+  ln -sf "$dir/bin/npx"  "$HOME/.local/bin/npx"
+  export PATH="$HOME/.local/bin:$PATH"
+  echo "Node.js $ver installiert in $dir (nach $HOME/.local/bin verlinkt)."
+}
+
+ensure_cmd git || { echo "FEHLER: git konnte nicht installiert werden. Bitte git manuell nachinstallieren."; exit 1; }
+ensure_node
+
+# --- 2. Repo holen (neu klonen oder aktualisieren) ---
 if [ -d "$INSTALL_DIR/.git" ]; then
   echo "Vorhandene Installation unter $INSTALL_DIR wird aktualisiert..."
   git -C "$INSTALL_DIR" pull --ff-only
@@ -25,14 +116,11 @@ else
 fi
 cd "$INSTALL_DIR"
 
-# --- 2. Node.js prüfen ---
-if ! command -v node >/dev/null 2>&1; then
-  echo "FEHLER: Node.js ist nicht installiert. Bitte zuerst Node.js nachrüsten (z. B. 'sudo apt install nodejs npm')."
-  exit 1
+# --- 3. Port abfragen (funktioniert auch bei curl | bash via /dev/tty) ---
+PORT=""
+if [ -e /dev/tty ] && [ -r /dev/tty ]; then
+  read -rp "Port [8420]: " PORT </dev/tty || true
 fi
-
-# --- 3. Port abfragen ---
-read -rp "Port [8420]: " PORT
 PORT="${PORT:-8420}"
 
 # --- 4. config.json anlegen (nur wenn nicht vorhanden, keine Galerien) ---
@@ -46,11 +134,14 @@ else
   echo "config.json vorhanden – wird nicht überschrieben."
 fi
 
-# --- 5. Abhängigkeiten installieren ---
+# --- 5. Abhängigkeiten installieren (npm-Pakete: express, sharp) ---
 echo "Installiere npm-Abhängigkeiten (express, sharp)..."
 npm install
 
-# --- 6. systemd-User-Service einrichten und starten ---
+# --- 6. config.json ins aktuelle Format übersetzen (Galerien bleiben erhalten) ---
+node migrate-config.js config.json
+
+# --- 7. systemd-User-Service einrichten und starten ---
 UNIT_DIR="$HOME/.config/systemd/user"
 mkdir -p "$UNIT_DIR"
 cat > "$UNIT_DIR/webpic.service" <<EOF
@@ -73,6 +164,7 @@ if systemctl --user daemon-reload 2>/dev/null && systemctl --user enable --now w
   echo "Webpic läuft als systemd-User-Service unter: http://127.0.0.1:$PORT"
   echo "Logs:  journalctl --user -u webpic.service -f"
   echo "Galerie anlegen:  $INSTALL_DIR/add-gallery.sh"
+  echo "Update:           $INSTALL_DIR/update.sh"
 else
   echo ""
   echo "=== Installation abgeschlossen ==="
@@ -80,4 +172,5 @@ else
   echo "(z. B. ohne offene User-Session). Manuell starten:"
   echo "  cd $INSTALL_DIR && node server.js"
   echo "Galerie anlegen:  $INSTALL_DIR/add-gallery.sh"
+  echo "Update:           $INSTALL_DIR/update.sh"
 fi
