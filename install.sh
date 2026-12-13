@@ -119,13 +119,15 @@ cd "$INSTALL_DIR"
 
 # --- 3. Port und Bind-Adresse abfragen (funktioniert auch bei curl | bash via /dev/tty) ---
 PORT=""
-if [ -e /dev/tty ] && [ -r /dev/tty ]; then
+# /dev/tty nur benutzen, wenn es sich tatsächlich öffnen lässt
+# (in tty-freien Umgebungen sonst eine Fehlermeldung; dann defaults)
+if (exec 3</dev/tty) 2>/dev/null; then
   read -rp "Port [8420]: " PORT </dev/tty || true
 fi
 PORT="${PORT:-8420}"
 
 BIND_ADDRESS=""
-if [ -e /dev/tty ] && [ -r /dev/tty ]; then
+if (exec 3</dev/tty) 2>/dev/null; then
   read -rp "Bind-Adresse für externen Zugriff (IP oder Domain) [Enter = 127.0.0.1, nur lokal]: " BIND_ADDRESS </dev/tty || true
 fi
 if [ -n "$BIND_ADDRESS" ]; then
