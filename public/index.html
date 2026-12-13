@@ -20,6 +20,8 @@
     }
     header h1 { font-size: 1.3rem; font-weight: 600; }
     header .count { color: #999; font-size: 0.9rem; }
+    header a.back { color: #999; font-size: 0.9rem; text-decoration: none; }
+    header a.back:hover { color: #eee; }
     button#scan {
       margin-left: auto;
       background: #2a2a2a;
@@ -30,6 +32,25 @@
       cursor: pointer;
     }
     button#scan:hover { background: #3a3a3a; }
+
+    /* Galerien-Übersicht */
+    #overview {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 0.75rem;
+    }
+    .gallery-card {
+      background: #1c1c1c;
+      border: 1px solid #2c2c2c;
+      border-radius: 8px;
+      padding: 0.9rem 1rem;
+      text-decoration: none;
+      color: #eee;
+      transition: transform 0.1s, border-color 0.1s;
+    }
+    .gallery-card:hover { transform: scale(1.02); border-color: #555; }
+    .gallery-card .name { font-size: 1rem; font-weight: 600; margin-bottom: 0.3rem; }
+    .gallery-card .meta { color: #999; font-size: 0.8rem; }
 
     #grid {
       display: grid;
@@ -54,6 +75,8 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
+    #error { color: #f66; font-size: 0.9rem; display: none; }
 
     /* Vollbild-Ansicht */
     #viewer {
@@ -95,10 +118,13 @@
 <body>
   <header>
     <h1>Webpic</h1>
+    <a class="back" id="back" href="/" style="display:none">← Alle Galerien</a>
     <span class="count" id="count"></span>
-    <button id="scan">Neu scannen</button>
+    <button id="scan" style="display:none">Neu scannen</button>
   </header>
 
+  <div id="error"></div>
+  <div id="overview"></div>
   <div id="grid"></div>
 
   <div id="viewer">
@@ -112,29 +138,25 @@
 
   <script>
     const grid = document.getElementById('grid');
+    const overview = document.getElementById('overview');
     const viewer = document.getElementById('viewer');
     const viewerImg = document.getElementById('viewer-img');
     const viewerName = document.getElementById('viewer-name');
     const viewerDownload = document.getElementById('viewer-download');
+    const errorBox = document.getElementById('error');
+    const backLink = document.getElementById('back');
+    const scanBtn = document.getElementById('scan');
+    const countEl = document.getElementById('count');
+
+    // Basis-Pfad dieser Seite ableiten: /<slug>/ für Galerien, / für die Übersicht
+    const parts = location.pathname.split('/').filter(Boolean);
+    const BASE = parts.length ? '/' + parts[0] + '/' : '/';
+    const isGallery = parts.length > 0;
 
     function formatSize(bytes) {
       if (bytes < 1024) return bytes + ' B';
       if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
       return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    }
-
-    async function loadImages() {
-      const res = await fetch('/api/images');
-      const images = await res.json();
-      grid.innerHTML = '';
-      document.getElementById('count').textContent = images.length + ' Bilder';
-      for (const img of images) {
-        const cell = document.createElement('div');
-        cell.className = 'cell';
-        cell.innerHTML = `<img loading="lazy" src="/thumb/${img.id}" alt="${escapeHtml(img.name)}"><div class="meta">${escapeHtml(shortName(img.name))} · ${formatSize(img.size)}</div>`;
-        cell.addEventListener('click', () => openViewer(img));
-        grid.appendChild(cell);
-      }
     }
 
     function escapeHtml(s) {
@@ -144,11 +166,49 @@
       return name.split('/').pop();
     }
 
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = 'block';
+    }
+
+    // --- Galerien-Übersicht (Root) ---
+    async function loadOverview() {
+      const res = await fetch('/api/galleries');
+      if (!res.ok) { showError('Galerien konnten nicht geladen werden.'); return; }
+      const galleries = await res.json();
+      overview.innerHTML = '';
+      countEl.textContent = galleries.length + (galleries.length === 1 ? ' Galerie' : ' Galerien');
+      for (const g of galleries) {
+        const a = document.createElement('a');
+        a.className = 'gallery-card';
+        a.href = '/' + g.slug + '/';
+        a.innerHTML = `<div class="name">${escapeHtml(g.slug)}</div><div class="meta">${g.count} Bilder</div>`;
+        overview.appendChild(a);
+      }
+    }
+
+    // --- Galerie-Ansicht (/<slug>/) ---
+    async function loadImages() {
+      const res = await fetch(BASE + 'api/images');
+      if (!res.ok) { showError('Diese Galerie wurde nicht gefunden.'); return; }
+      const images = await res.json();
+      grid.innerHTML = '';
+      countEl.textContent = images.length + ' Bilder';
+      backLink.style.display = 'inline';
+      scanBtn.style.display = 'inline';
+      for (const img of images) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.innerHTML = `<img loading="lazy" src="${BASE}thumb/${img.id}" alt="${escapeHtml(img.name)}"><div class="meta">${escapeHtml(shortName(img.name))} · ${formatSize(img.size)}</div>`;
+        cell.addEventListener('click', () => openViewer(img));
+        grid.appendChild(cell);
+      }
+    }
+
     function openViewer(img) {
-      viewerImg.src = `/img/${img.id}`;
+      viewerImg.src = BASE + 'img/' + img.id;
       viewerName.textContent = img.name + ' · ' + formatSize(img.size);
-      viewerDownload.href = `/download/${img.id}`;
-      viewerDownload.download = '';
+      viewerDownload.href = BASE + 'download/' + img.id;
       viewer.classList.add('open');
     }
 
@@ -161,12 +221,16 @@
     viewer.addEventListener('click', (e) => { if (e.target === viewer) closeViewer(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeViewer(); });
 
-    document.getElementById('scan').addEventListener('click', async () => {
-      await fetch('/api/scan', { method: 'POST' });
+    scanBtn.addEventListener('click', async () => {
+      await fetch(BASE + 'api/scan', { method: 'POST' });
       await loadImages();
     });
 
-    loadImages();
+    if (isGallery) {
+      loadImages();
+    } else {
+      loadOverview();
+    }
   </script>
 </body>
 </html>

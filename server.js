@@ -7,6 +7,10 @@ const crypto = require('crypto');
 const sharp = require('sharp');
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
+const PAGE_PATH = path.join(__dirname, 'public', 'index.html');
+
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const RESERVED_SLUGS = new Set(['api']);
 
 function loadConfig() {
   if (!fs.existsSync(CONFIG_PATH)) {
@@ -14,28 +18,54 @@ function loadConfig() {
     process.exit(1);
   }
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-  if (!cfg.imageDir) {
-    console.error('config.json: imageDir fehlt.');
+  const galleries = (cfg.galleries || []).map((g, i) => {
+    if (!g.slug || !SLUG_RE.test(g.slug)) {
+      console.error(`config.json: Galerie ${i} hat einen ungültigen slug '${g.slug}'. Erlaubt: a-z, 0-9, Bindestrich (nicht am Anfang/Ende).`);
+      process.exit(1);
+    }
+    if (RESERVED_SLUGS.has(g.slug)) {
+      console.error(`config.json: slug '${g.slug}' ist reserviert.`);
+      process.exit(1);
+    }
+    if (!g.imageDir) {
+      console.error(`config.json: Galerie '${g.slug}' hat keinen imageDir.`);
+      process.exit(1);
+    }
+    return {
+      slug: g.slug,
+      imageDir: path.resolve(g.imageDir),
+      thumbDir: path.resolve(path.join(__dirname, 'thumbs', g.slug)),
+    };
+  });
+  if (galleries.length === 0) {
+    console.error('config.json: keine Galerien konfiguriert. Bitte ./setup.sh ausführen.');
     process.exit(1);
   }
-  return {
-    port: cfg.port || 8420,
-    imageDir: path.resolve(cfg.imageDir),
-    thumbDir: path.resolve(cfg.thumbDir || path.join(__dirname, 'thumbs')),
-  };
+  // Doppelte Slugs abfangen
+  const seen = new Set();
+  for (const g of galleries) {
+    if (seen.has(g.slug)) {
+      console.error(`config.json: doppelter slug '${g.slug}'.`);
+      process.exit(1);
+    }
+    seen.add(g.slug);
+  }
+  return { port: cfg.port || 8420, galleries };
 }
 
 const config = loadConfig();
 const app = express();
 
-// Thumbnail-Cache-Ordner sicherstellen
-fs.mkdirSync(config.thumbDir, { recursive: true });
-
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif']);
 const THUMB_SIZE = 400;
 
-// Alle Bilder im imageDir (rekursiv) einsammeln
-function scanImages() {
+// Thumbnail-Cache-Ordner pro Galerie sicherstellen
+for (const g of config.galleries) {
+  fs.mkdirSync(g.thumbDir, { recursive: true });
+}
+
+// Alle Bilder in einem Galerie-Ordner (rekursiv) einsammeln
+function scanImages(gallery) {
   const results = [];
   function walk(dir) {
     let entries;
@@ -51,7 +81,7 @@ function scanImages() {
       } else if (IMAGE_EXT.has(path.extname(entry.name).toLowerCase())) {
         try {
           const st = fs.statSync(full);
-          const rel = path.relative(config.imageDir, full);
+          const rel = path.relative(gallery.imageDir, full);
           results.push({
             id: Buffer.from(rel).toString('base64url'),
             name: rel,
@@ -62,89 +92,117 @@ function scanImages() {
       }
     }
   }
-  walk(config.imageDir);
+  walk(gallery.imageDir);
   results.sort((a, b) => a.name.localeCompare(b.name, 'de'));
   return results;
 }
 
-// ID (base64url des relativen Pfads) sicher zu einem Pfad innerhalb von imageDir auflösen
-function resolveImage(id) {
+// ID (base64url des relativen Pfads) sicher zu einem Pfad INNERHALB des Galerie-Ordners auflösen
+function resolveImage(gallery, id) {
   let rel;
   try {
     rel = Buffer.from(id, 'base64url').toString('utf8');
   } catch {
     return null;
   }
-  const target = path.resolve(config.imageDir, rel);
-  const root = config.imageDir + path.sep;
-  if (!target.startsWith(root) && target !== config.imageDir) return null;
+  const target = path.resolve(gallery.imageDir, rel);
+  const root = gallery.imageDir + path.sep;
+  if (!target.startsWith(root)) return null;
   return target;
 }
 
 // Thumbnail-Dateiname: Deterministisch aus Pfad + mtime + Größe (nur bei Änderung neu erzeugen)
-function thumbPathFor(rel, st) {
-  const key = `${rel}|${st.mtimeMs}|${st.size}`;
+function thumbPathFor(gallery, rel, st) {
+  const key = `${gallery.slug}|${rel}|${st.mtimeMs}|${st.size}`;
   const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
-  return path.join(config.thumbDir, `${hash}.webp`);
+  return path.join(gallery.thumbDir, `${hash}.webp`);
 }
 
-async function ensureThumb(img) {
-  const target = resolveImage(img.id);
+async function ensureThumb(gallery, img) {
+  const target = resolveImage(gallery, img.id);
   if (!target) return null;
   const st = fs.statSync(target);
-  const dest = thumbPathFor(img.name, st);
+  const dest = thumbPathFor(gallery, img.name, st);
   if (fs.existsSync(dest)) return dest;
   try {
-    const info = await sharp(target)
+    await sharp(target)
       .rotate()
       .resize({ width: THUMB_SIZE, height: THUMB_SIZE, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 80 })
       .toFile(dest);
     return dest;
   } catch (err) {
-    console.error(`Thumbnail fehlgeschlagen für ${img.name}: ${err.message}`);
+    console.error(`Thumbnail fehlgeschlagen für ${gallery.slug}/${img.name}: ${err.message}`);
     return null;
   }
 }
 
-app.use(express.static(path.join(__dirname, 'public')));
+// Router für eine einzelne Galerie (schließt über die Galerie ein)
+function buildGalleryRouter(gallery) {
+  const router = express.Router();
 
-// Liste aller Bilder
-app.get('/api/images', (req, res) => {
-  const images = scanImages();
-  res.json(images);
+  // Galerie-Startseite (mit und ohne Trailing-Slash)
+  router.get('/', (req, res) => res.sendFile(PAGE_PATH));
+
+  // Liste aller Bilder dieser Galerie
+  router.get('/api/images', (req, res) => {
+    res.json(scanImages(gallery));
+  });
+
+  // Neu scannen (Thumbnails werden bei Bedarf lazy erzeugt)
+  router.post('/api/scan', (req, res) => {
+    res.json(scanImages(gallery));
+  });
+
+  // Thumbnail ausliefern
+  router.get('/thumb/:id', async (req, res) => {
+    const images = scanImages(gallery);
+    const img = images.find((i) => i.id === req.params.id);
+    if (!img) return res.status(404).json({ error: 'Bild nicht gefunden' });
+    const dest = await ensureThumb(gallery, img);
+    if (!dest) return res.status(500).json({ error: 'Thumbnail konnte nicht erzeugt werden' });
+    res.sendFile(dest);
+  });
+
+  // Original ausliefern
+  router.get('/img/:id', (req, res) => {
+    const target = resolveImage(gallery, req.params.id);
+    if (!target || !fs.existsSync(target)) return res.status(404).json({ error: 'Bild nicht gefunden' });
+    res.sendFile(target);
+  });
+
+  // Original als Download anbieten
+  router.get('/download/:id', (req, res) => {
+    const target = resolveImage(gallery, req.params.id);
+    if (!target || !fs.existsSync(target)) return res.status(404).json({ error: 'Bild nicht gefunden' });
+    res.download(target, path.basename(target));
+  });
+
+  return router;
+}
+
+// --- Globale Routes (vor den Galerie-Mounts registriert) ---
+
+// Liste aller Galerien mit Bildanzahl
+app.get('/api/galleries', (req, res) => {
+  const list = config.galleries.map((g) => ({
+    slug: g.slug,
+    count: scanImages(g).length,
+  }));
+  res.json(list);
 });
 
-// Neu scannen (aktualisiert Liste, Thumbnails werden bei Bedarf lazy erzeugt)
-app.post('/api/scan', (req, res) => {
-  const images = scanImages();
-  res.json(images);
-});
+// Übersicht-Seite (Root)
+app.get('/', (req, res) => res.sendFile(PAGE_PATH));
 
-// Thumbnail ausliefern
-app.get('/thumb/:id', async (req, res) => {
-  const images = scanImages();
-  const img = images.find((i) => i.id === req.params.id);
-  if (!img) return res.status(404).json({ error: 'Bild nicht gefunden' });
-  const dest = await ensureThumb(img);
-  if (!dest) return res.status(500).json({ error: 'Thumbnail konnte nicht erzeugt werden' });
-  res.sendFile(dest);
-});
-
-// Original ausliefern
-app.get('/img/:id', (req, res) => {
-  const target = resolveImage(req.params.id);
-  if (!target || !fs.existsSync(target)) return res.status(404).json({ error: 'Bild nicht gefunden' });
-  res.sendFile(target);
-});
-
-// Original als Download anbieten
-app.get('/download/:id', (req, res) => {
-  const target = resolveImage(req.params.id);
-  if (!target || !fs.existsSync(target)) return res.status(404).json({ error: 'Bild nicht gefunden' });
-  res.download(target);
-});
+// --- Pro Galerie einen Router unter /<slug> mounten ---
+for (const g of config.galleries) {
+  app.use('/' + g.slug, buildGalleryRouter(g));
+}
 
 app.listen(config.port, '127.0.0.1', () => {
-  console.log(`Webpic läuft auf http://127.0.0.1:${config.port} (Bilder: ${config.imageDir})`);
+  console.log(`Webpic läuft auf http://127.0.0.1:${config.port}`);
+  for (const g of config.galleries) {
+    console.log(`  /${g.slug}  →  ${g.imageDir}`);
+  }
 });
