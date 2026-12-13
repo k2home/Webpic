@@ -42,10 +42,12 @@ automatisch neu gestartet – die Galerie ist sofort erreichbar.
 ## Features
 
 - Mehrere Galerien in einem Server-Prozess, jede unter eigenem Sub-Pfad (`/<name>/`)
-- Jede Galerie hat ihren eigenen Bildpfad und eigenen Thumbnail-Cache
-- Kompakte Grid-Übersicht mit Thumbnails (werden vom Server selbst erzeugt und gecacht)
+- Kompakte Grid-Übersicht mit 400px-Thumbnails (werden vom Server selbst erzeugt)
+- Die generierten Dateien liegen direkt im Galerie-Ordner: `thumb/` (400px) und
+  `preview/` (1000px) – der Galerie-Ordner muss dafür beschreibbar sein
 - Bilder können jederzeit ergänzt werden – „Neu scannen" bzw. der nächste Aufruf zeigt sie
-- Klick auf ein Bild → Vollbild-Ansicht mit dem Original
+- Klick auf ein Bild → Vollbild-Ansicht: bei >1200px Fensterbreite das Original,
+  sonst die 1000px-Vorschau (das Original ist dann nur per Download verfügbar)
 - Download-Button liefert das Original als Datei
 - Läuft als systemd-User-Service (startete bei jedem Login automatisch)
 - Nur lokal erreichbar (127.0.0.1), keine Daten gehen nach außen
@@ -89,12 +91,15 @@ Namen (Slugs): nur `a-z`, `0-9`, Bindestrich – nicht am Anfang/Ende.
 - `add-gallery.sh` – interaktiver Wizard: Slug-Validierung, Pfad-Prüfung,
   Eintrag in `config.json`, Service-Neustart.
 - `server.js` – Express-Server; pro Galerie ein Sub-Router unter `/<slug>/`.
-  Thumbnails werden mit [sharp](https://sharp.pixelplumbing.com/) erzeugt
-  (max. 400 px, WebP) und in `thumbs/<slug>/` gecacht (neu erzeugt nur bei
-  geänderter Datei). Bild-IDs sind base64url-kodierte relative Pfade –
-  Pfad-Traversals outside des Galerie-Ordners werden blockiert.
+  Thumbnails (max. 400 px) und Großbild-Vorschau (max. 1000 px) werden mit
+  [sharp](https://sharp.pixelplumbing.com/) als WebP erzeugt und liegen im
+  Galerie-Ordner selbst (`<imageDir>/thumb/` bzw. `<imageDir>/preview/`,
+  Unterordner-Struktur wird gespiegelt; neu erzeugt nur bei geänderter Datei).
+  Bild-IDs sind base64url-kodierte relative Pfade – Pfad-Traversal-Aufgreife
+  außerhalb des Galerie-Ordners werden blockiert.
 - `public/index.html` – die komplette Webseite (HTML/CSS/JS, kein Build-Schritt);
   rendiert unter `/` die Galerien-Übersicht und unter `/<slug>/` die Bild-Galerie
 - API pro Galerie: `GET /<slug>/api/images`, `POST /<slug>/api/scan`,
-  `GET /<slug>/thumb/:id`, `GET /<slug>/img/:id`, `GET /<slug>/download/:id`
+  `GET /<slug>/thumb/:id` (400px), `GET /<slug>/preview/:id` (1000px),
+  `GET /<slug>/img/:id` (Original), `GET /<slug>/download/:id`
 - Global: `GET /api/galleries` (Liste aller Galerien mit Bildanzahl)

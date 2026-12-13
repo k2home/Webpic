@@ -205,8 +205,18 @@
       }
     }
 
+    // Großbild-Anzeige: bei >1200px Fensterbreite das Original, sonst die 1000px-Vorschau.
+    // Das Original ist dann nur per Download-Knopf verfügbar.
+    const WIDE_BREAKPOINT = 1200;
+    let currentImg = null;
+
+    function viewerSrc(img) {
+      return window.innerWidth > WIDE_BREAKPOINT ? BASE + 'img/' + img.id : BASE + 'preview/' + img.id;
+    }
+
     function openViewer(img) {
-      viewerImg.src = BASE + 'img/' + img.id;
+      currentImg = img;
+      viewerImg.src = viewerSrc(img);
       viewerName.textContent = img.name + ' · ' + formatSize(img.size);
       viewerDownload.href = BASE + 'download/' + img.id;
       viewer.classList.add('open');
@@ -215,7 +225,13 @@
     function closeViewer() {
       viewer.classList.remove('open');
       viewerImg.src = '';
+      currentImg = null;
     }
+
+    // Bei Fenster-Änderung die Quelle umstellen, solange der Viewer offen ist
+    window.addEventListener('resize', () => {
+      if (viewer.classList.contains('open') && currentImg) viewerImg.src = viewerSrc(currentImg);
+    });
 
     document.getElementById('viewer-close').addEventListener('click', closeViewer);
     viewer.addEventListener('click', (e) => { if (e.target === viewer) closeViewer(); });

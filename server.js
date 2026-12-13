@@ -3,7 +3,6 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const sharp = require('sharp');
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
@@ -33,10 +32,13 @@ function loadConfig() {
       console.error(`config.json: Galerie '${g.slug}' hat keinen imageDir.`);
       process.exit(1);
     }
+    const imageDir = path.resolve(g.imageDir);
     return {
       slug: g.slug,
-      imageDir: path.resolve(g.imageDir),
-      thumbDir: path.resolve(path.join(__dirname, 'thumbs', g.slug)),
+      imageDir,
+      // Generierte Dateien liegen im Galerie-Ordner selbst (thumb/ + preview/)
+      thumbDir: path.join(imageDir, 'thumb'),
+      previewDir: path.join(imageDir, 'preview'),
     };
   });
   // Doppelte Slugs abfangen
@@ -56,16 +58,13 @@ const app = express();
 
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif']);
 const THUMB_SIZE = 400;
-
-// Thumbnail-Cache-Ordner pro Galerie sicherstellen
-for (const g of config.galleries) {
-  fs.mkdirSync(g.thumbDir, { recursive: true });
-}
+const PREVIEW_SIZE = 1000;
 
 // Alle Bilder in einem Galerie-Ordner (rekursiv) einsammeln
 function scanImages(gallery) {
   const results = [];
-  function walk(dir) {
+  const GENERATED_DIRS = new Set(['thumb', 'preview']);
+  function walk(dir, isRoot) {
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -75,7 +74,8 @@ function scanImages(gallery) {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        walk(full);
+        // Generierte Ordner an der Galerie-Wurzel überspringen
+        if (!(isRoot && GENERATED_DIRS.has(entry.name))) walk(full, false);
       } else if (IMAGE_EXT.has(path.extname(entry.name).toLowerCase())) {
         try {
           const st = fs.statSync(full);
@@ -90,7 +90,7 @@ function scanImages(gallery) {
       }
     }
   }
-  walk(gallery.imageDir);
+  walk(gallery.imageDir, true);
   results.sort((a, b) => a.name.localeCompare(b.name, 'de'));
   return results;
 }
@@ -109,28 +109,33 @@ function resolveImage(gallery, id) {
   return target;
 }
 
-// Thumbnail-Dateiname: Deterministisch aus Pfad + mtime + Größe (nur bei Änderung neu erzeugen)
-function thumbPathFor(gallery, rel, st) {
-  const key = `${gallery.slug}|${rel}|${st.mtimeMs}|${st.size}`;
-  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
-  return path.join(gallery.thumbDir, `${hash}.webp`);
+// Pfade der generierten Dateien: im Galerie-Ordner selbst (thumb/ bzw. preview/),
+// Unterordner-Struktur wird gespiegelt. z. B. ring.jpg → thumb/ring.webp und preview/ring-1000.webp
+function derivedPath(gallery, img, kind) {
+  const parsed = path.parse(img.name);
+  const suffix = kind === 'preview' ? '-1000.webp' : '.webp';
+  const baseDir = kind === 'preview' ? gallery.previewDir : gallery.thumbDir;
+  return path.join(baseDir, parsed.dir, parsed.name + suffix);
 }
 
-async function ensureThumb(gallery, img) {
+// Bei Bedarf erzeugen; neu erzeugen, wenn das Original neuer ist als die generierte Datei
+async function ensureDerived(gallery, img, kind) {
   const target = resolveImage(gallery, img.id);
   if (!target) return null;
   const st = fs.statSync(target);
-  const dest = thumbPathFor(gallery, img.name, st);
-  if (fs.existsSync(dest)) return dest;
+  const dest = derivedPath(gallery, img, kind);
+  if (fs.existsSync(dest) && fs.statSync(dest).mtimeMs >= st.mtimeMs) return dest;
+  const size = kind === 'preview' ? PREVIEW_SIZE : THUMB_SIZE;
   try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
     await sharp(target)
       .rotate()
-      .resize({ width: THUMB_SIZE, height: THUMB_SIZE, fit: 'inside', withoutEnlargement: true })
+      .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 80 })
       .toFile(dest);
     return dest;
   } catch (err) {
-    console.error(`Thumbnail fehlgeschlagen für ${gallery.slug}/${img.name}: ${err.message}`);
+    console.error(`${kind} fehlgeschlagen für ${gallery.slug}/${img.name}: ${err.message}`);
     return null;
   }
 }
@@ -152,13 +157,23 @@ function buildGalleryRouter(gallery) {
     res.json(scanImages(gallery));
   });
 
-  // Thumbnail ausliefern
+  // Thumbnail ausliefern (400px, wird in thumb/ erzeugt)
   router.get('/thumb/:id', async (req, res) => {
     const images = scanImages(gallery);
     const img = images.find((i) => i.id === req.params.id);
     if (!img) return res.status(404).json({ error: 'Bild nicht gefunden' });
-    const dest = await ensureThumb(gallery, img);
+    const dest = await ensureDerived(gallery, img, 'thumb');
     if (!dest) return res.status(500).json({ error: 'Thumbnail konnte nicht erzeugt werden' });
+    res.sendFile(dest);
+  });
+
+  // Großbild-Vorschau ausliefern (1000px, wird in preview/ erzeugt)
+  router.get('/preview/:id', async (req, res) => {
+    const images = scanImages(gallery);
+    const img = images.find((i) => i.id === req.params.id);
+    if (!img) return res.status(404).json({ error: 'Bild nicht gefunden' });
+    const dest = await ensureDerived(gallery, img, 'preview');
+    if (!dest) return res.status(500).json({ error: 'Großbild-Vorschau konnte nicht erzeugt werden' });
     res.sendFile(dest);
   });
 
