@@ -1,0 +1,14 @@
+{
+  "name": "webpic",
+  "version": "1.0.0",
+  "description": "Kompakter lokaler Bilder-Viewer mit Thumbnails, Vollbild-Ansicht und Download",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "sharp": "^0.33.5"
+  }
+}

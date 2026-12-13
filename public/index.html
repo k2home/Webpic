@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Webpic – Bilder-Übersicht</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111;
+      color: #eee;
+      padding: 1rem;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    header h1 { font-size: 1.3rem; font-weight: 600; }
+    header .count { color: #999; font-size: 0.9rem; }
+    button#scan {
+      margin-left: auto;
+      background: #2a2a2a;
+      color: #eee;
+      border: 1px solid #444;
+      border-radius: 6px;
+      padding: 0.4rem 0.9rem;
+      cursor: pointer;
+    }
+    button#scan:hover { background: #3a3a3a; }
+
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 0.75rem;
+    }
+    .cell {
+      background: #1c1c1c;
+      border: 1px solid #2c2c2c;
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.1s, border-color 0.1s;
+    }
+    .cell:hover { transform: scale(1.02); border-color: #555; }
+    .cell img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+    .cell .meta {
+      padding: 0.35rem 0.5rem;
+      font-size: 0.75rem;
+      color: #999;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Vollbild-Ansicht */
+    #viewer {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.95);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
+      z-index: 10;
+    }
+    #viewer.open { display: flex; }
+    #viewer img {
+      max-width: 90vw;
+      max-height: 80vh;
+      object-fit: contain;
+      border-radius: 8px;
+    }
+    #viewer .bar {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+    }
+    #viewer .filename { color: #bbb; font-size: 0.85rem; }
+    #viewer button {
+      background: #2a2a2a;
+      color: #eee;
+      border: 1px solid #555;
+      border-radius: 6px;
+      padding: 0.45rem 1rem;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    #viewer button:hover { background: #3a3a3a; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Webpic</h1>
+    <span class="count" id="count"></span>
+    <button id="scan">Neu scannen</button>
+  </header>
+
+  <div id="grid"></div>
+
+  <div id="viewer">
+    <img id="viewer-img" alt="">
+    <div class="bar">
+      <span class="filename" id="viewer-name"></span>
+      <a id="viewer-download"><button id="viewer-dl-btn">Herunterladen</button></a>
+      <button id="viewer-close">Schließen</button>
+    </div>
+  </div>
+
+  <script>
+    const grid = document.getElementById('grid');
+    const viewer = document.getElementById('viewer');
+    const viewerImg = document.getElementById('viewer-img');
+    const viewerName = document.getElementById('viewer-name');
+    const viewerDownload = document.getElementById('viewer-download');
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    async function loadImages() {
+      const res = await fetch('/api/images');
+      const images = await res.json();
+      grid.innerHTML = '';
+      document.getElementById('count').textContent = images.length + ' Bilder';
+      for (const img of images) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.innerHTML = `<img loading="lazy" src="/thumb/${img.id}" alt="${escapeHtml(img.name)}"><div class="meta">${escapeHtml(shortName(img.name))} · ${formatSize(img.size)}</div>`;
+        cell.addEventListener('click', () => openViewer(img));
+        grid.appendChild(cell);
+      }
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function shortName(name) {
+      return name.split('/').pop();
+    }
+
+    function openViewer(img) {
+      viewerImg.src = `/img/${img.id}`;
+      viewerName.textContent = img.name + ' · ' + formatSize(img.size);
+      viewerDownload.href = `/download/${img.id}`;
+      viewerDownload.download = '';
+      viewer.classList.add('open');
+    }
+
+    function closeViewer() {
+      viewer.classList.remove('open');
+      viewerImg.src = '';
+    }
+
+    document.getElementById('viewer-close').addEventListener('click', closeViewer);
+    viewer.addEventListener('click', (e) => { if (e.target === viewer) closeViewer(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeViewer(); });
+
+    document.getElementById('scan').addEventListener('click', async () => {
+      await fetch('/api/scan', { method: 'POST' });
+      await loadImages();
+    });
+
+    loadImages();
+  </script>
+</body>
+</html>
