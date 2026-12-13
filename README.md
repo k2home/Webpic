@@ -10,9 +10,34 @@ http://127.0.0.1:8420/hochzeitsbilder/          → Bilder aus einem Ordner
 http://127.0.0.1:8420/bilder-vom-wochenende/    → eine weitere Galerie
 ```
 
-Der Bilder-Pfad jeder Galerie wird beim Setup abgefragt. Neue Bilder im Ordner
-werden automatisch erkannt. Klick auf ein Thumbnail öffnet das Bild im
-Vollbild – mit Download-Button für das Original.
+## One-Click-Installation
+
+Eine Kommandozeile zum Kopieren – holt das Repo, richtet den
+systemd-User-Service ein und startet ihn:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/k2home/Webpic/main/install.sh | bash
+```
+
+Das Skript fragt nur den **Port** ab (Standard: 8420) und legt **keine
+Galerien** an. Nach der Installation richtest du deine Galerien mit dem
+Galerie-Wizard ein:
+
+```bash
+~/.local/share/webpic/add-gallery.sh
+```
+
+Der Wizard fragt pro Galerie den **Namen** (erreichbar unter `/<name>/`) und
+den **Bildpfad** ab und trägt sie in die `config.json` ein. Der Service wird
+automatisch neu gestartet – die Galerie ist sofort erreichbar.
+
+> Alternative ohne `curl | bash`: Repo manuell klonen und lokal installieren:
+>
+> ```bash
+> git clone https://github.com/k2home/Webpic.git
+> cd Webpic
+> ./install.sh
+> ```
 
 ## Features
 
@@ -25,25 +50,24 @@ Vollbild – mit Download-Button für das Original.
 - Läuft als systemd-User-Service (startete bei jedem Login automatisch)
 - Nur lokal erreichbar (127.0.0.1), keine Daten gehen nach außen
 
-## Setup
+## Bedienung
 
-```bash
-./setup.sh
-```
+| Befehl | Wirkung |
+|---|---|
+| `curl -fsSL …/install.sh \| bash` | One-Click-Installation (Port abfragen, Service einrichten) |
+| `~/.local/share/webpic/add-gallery.sh` | Galerie-Wizard (Neue Galerie anlegen) |
+| `systemctl --user start webpic.service` | Dienst starten |
+| `systemctl --user stop webpic.service` | Dienst stoppen |
+| `systemctl --user restart webpic.service` | Nach Config-Änderung neu starten |
+| `journalctl --user -u webpic.service -f` | Logs anzeigen |
 
-Das Skript fragt interaktiv ab:
-
-1. den Port (Standard: 8420)
-2. für jede Galerie: den Namen (erreichbar unter `/<name>/`) und den Bildpfad
-
-Jede durchlaufene Runde fügt eine weitere Galerie hinzu. Am Ende werden
-`config.json` geschrieben, die Abhängigkeiten installiert (`express`, `sharp`)
-und der systemd-User-Service `webpic.service` eingerichtet und gestartet.
-
-Danach ist die Übersicht unter `http://127.0.0.1:<Port>/` und jede Galerie
-unter `http://127.0.0.1:<Port>/<name>/` erreichbar.
+Bilder-Formate: `.jpg` `.jpeg` `.png` `.webp` `.gif` `.bmp` `.tif` `.tiff` `.avif`
+(recursiv im jeweiligen Galerie-Ordner).
 
 ### config.json
+
+Der Wizard schreibt die Galerien hier ein (manuell editierbar, dann Service
+neu starten):
 
 ```json
 {
@@ -55,32 +79,22 @@ unter `http://127.0.0.1:<Port>/<name>/` erreichbar.
 }
 ```
 
-Galerien können auch manuell in der `config.json` ergänzt werden
-(Namen: nur `a-z`, `0-9`, Bindestrich), danach den Service neu starten:
-`systemctl --user restart webpic.service`.
-
-## Bedienung
-
-| Befehl | Wirkung |
-|---|---|
-| `./setup.sh` | Einrichtung (Galerien interaktiv abfragen) |
-| `systemctl --user start webpic.service` | Dienst starten |
-| `systemctl --user stop webpic.service` | Dienst stoppen |
-| `systemctl --user restart webpic.service` | Nach Config-Änderung neu starten |
-| `journalctl --user -u webpic.service -f` | Logs anzeigen |
-
-Bilder-Formate: `.jpg` `.jpeg` `.png` `.webp` `.gif` `.bmp` `.tif` `.tiff` `.avif`
-(recursiv im jeweiligen Galerie-Ordner).
+Namen (Slugs): nur `a-z`, `0-9`, Bindestrich – nicht am Anfang/Ende.
 
 ## technische Details
 
+- `install.sh` – One-Click-Installation: klont/aktualisiert das Repo nach
+  `~/.local/share/webpic` (überschreibbar via `WEBPIC_DIR`), fragt den Port ab,
+  `npm install`, systemd-User-Unit + Start. Keine Galerien.
+- `add-gallery.sh` – interaktiver Wizard: Slug-Validierung, Pfad-Prüfung,
+  Eintrag in `config.json`, Service-Neustart.
 - `server.js` – Express-Server; pro Galerie ein Sub-Router unter `/<slug>/`.
   Thumbnails werden mit [sharp](https://sharp.pixelplumbing.com/) erzeugt
   (max. 400 px, WebP) und in `thumbs/<slug>/` gecacht (neu erzeugt nur bei
   geänderter Datei). Bild-IDs sind base64url-kodierte relative Pfade –
   Pfad-Traversals outside des Galerie-Ordners werden blockiert.
 - `public/index.html` – die komplette Webseite (HTML/CSS/JS, kein Build-Schritt);
-  rendert unter `/` die Galerien-Übersicht und unter `/<slug>/` die Bild-Galerie
+  rendiert unter `/` die Galerien-Übersicht und unter `/<slug>/` die Bild-Galerie
 - API pro Galerie: `GET /<slug>/api/images`, `POST /<slug>/api/scan`,
   `GET /<slug>/thumb/:id`, `GET /<slug>/img/:id`, `GET /<slug>/download/:id`
 - Global: `GET /api/galleries` (Liste aller Galerien mit Bildanzahl)

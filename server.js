@@ -13,9 +13,11 @@ const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const RESERVED_SLUGS = new Set(['api']);
 
 function loadConfig() {
+  // Ohne config.json oder ohne Galerien startet der Server trotzdem
+  // (Übersichtsseite mit 0 Galerien); Galerien kommen per add-gallery.sh dazu.
   if (!fs.existsSync(CONFIG_PATH)) {
-    console.error('Keine config.json gefunden. Bitte zuerst ./setup.sh ausführen.');
-    process.exit(1);
+    console.warn('Keine config.json gefunden – starte ohne Galerien. Galerie anlegen: ./add-gallery.sh');
+    return { port: 8420, galleries: [] };
   }
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   const galleries = (cfg.galleries || []).map((g, i) => {
@@ -37,10 +39,6 @@ function loadConfig() {
       thumbDir: path.resolve(path.join(__dirname, 'thumbs', g.slug)),
     };
   });
-  if (galleries.length === 0) {
-    console.error('config.json: keine Galerien konfiguriert. Bitte ./setup.sh ausführen.');
-    process.exit(1);
-  }
   // Doppelte Slugs abfangen
   const seen = new Set();
   for (const g of galleries) {
