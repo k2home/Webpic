@@ -110,12 +110,10 @@ if [ -n "$BIND_ADDRESS" ]; then
   fi
 fi
 
-# --- 6. Service neu starten ---
-if systemctl --user restart webpic.service 2>/dev/null; then
-  echo "Service webpic neu gestartet."
-else
-  echo "Hinweis: systemd-Service nicht (automatisch) neu gestartet."
-  echo "Manuell starten:  cd $INSTALL_DIR && node server.js"
+# --- 6. Service neu starten (oder neu einrichten, falls er nicht startet) ---
+if ! ./restart-service.sh; then
+  echo "Der Service wurde (noch) nicht gestartet – er wird neu eingerichtet und gestartet..."
+  ./setup-service.sh || echo "Hinweis: Der Service konnte nicht eingerichtet werden. Manuell starten: cd $INSTALL_DIR && node server.js"
 fi
 
 echo ""

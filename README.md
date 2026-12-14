@@ -13,7 +13,8 @@ http://127.0.0.1:8420/bilder-vom-wochenende/    → eine weitere Galerie
 ## One-Click-Installation
 
 Eine Kommandozeile zum Kopieren – holt das Repo, richtet den
-systemd-User-Service ein und startet ihn:
+systemd-Service ein und startet ihn (als User-Service; auf Servern
+ohne User-Session automatisch als System-Service):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/k2home/Webpic/main/install.sh | bash
@@ -65,7 +66,10 @@ Das Skript holt den neuesten Stand, aktualisiert die npm-Abhängigkeiten
 und übersetzt die `config.json` bei Formatänderungen ins aktuelle Format –
 bestehende Galerien bleiben dabei immer erhalten. Vorher wird ein
 timestampiertes Backup der config angelegt (z. B.
-`config.json.backup-20261214-001500`).
+`config.json.backup-20261214-001500`). Der Service wird am Ende neu
+gestartet – war er nicht (automatisch) gestartet worden, richtet das
+Skript ihn neu ein (User-Service; auf Servern ohne User-Session als
+System-Service).
 
 Mit `--ip` lässt sich zusätzlich die **Bind-Adresse** setzen – die Adresse,
 auf der der Server lauscht. Damit ist Webpic auch außerhalb des eigenen
@@ -99,7 +103,9 @@ dem Service-Neustart aktiv. Standard ist `127.0.0.1` (nur lokal).
 - Klick auf ein Bild → Vollbild-Ansicht: bei >1200px Fensterbreite das Original,
   sonst die 1000px-Vorschau (das Original ist dann nur per Download verfügbar)
 - Download-Button liefert das Original als Datei
-- Läuft als systemd-User-Service (startete bei jedem Login automatisch)
+- Läuft als systemd-Service und startet automatisch: als User-Service
+  (mit Linger – läuft auch nach dem Reboot) oder, auf Servern ohne
+  User-Session (z. B. root per SSH), als System-Service
 - Standardmäßig nur lokal erreichbar (127.0.0.1); per Bind-Adresse
   (`update.sh --ip …` bzw. `bindAddress` in der config.json) auch im
   Netzwerk freischaltbar – dann ohne Authentifizierung (siehe Update)
@@ -108,15 +114,17 @@ dem Service-Neustart aktiv. Standard ist `127.0.0.1` (nur lokal).
 
 | Befehl | Wirkung |
 |---|---|
-| `curl -fsSL …/install.sh \| bash` | One-Click-Installation (Port + optional Bind-Adresse abfragen, Service einrichten) |
+| `curl -fsSL …/install.sh \| bash` | One-Click-Installation (Port + optional Bind-Adresse abfragen, Service einrichten und starten) |
 | `~/.local/share/webpic/add-gallery.sh` | Galerie-Wizard (Neue Galerie anlegen; alle Bilder werden mit Fortschritt vorgeneriert) |
 | `~/.local/share/webpic/edit-gallery.sh` | Galerie-Editor: Einstellungen bestehender Galerien ändern (Name, Pfad, Anzeigename, Beschreibung) |
 | `~/.local/share/webpic/update.sh` | Update: neuester Stand, Galerien bleiben erhalten, Config wird übersetzt; optional `--ip <adresse>` für externen Zugriff |
+| `~/.local/share/webpic/setup-service.sh` | Service einrichten und starten: zuerst als User-Service (mit Linger), auf Servern ohne User-Session automatisch als System-Service (root/sudo) |
+| `~/.local/share/webpic/restart-service.sh` | Service neu starten (je nach Service-Typ) |
 | `node generate-images.js [slug]` | Thumbnails + Vorschauen einer (oder aller) Galerien (neu) erzeugen |
-| `systemctl --user start webpic.service` | Dienst starten |
-| `systemctl --user stop webpic.service` | Dienst stoppen |
-| `systemctl --user restart webpic.service` | Nach Config-Änderung neu starten |
-| `journalctl --user -u webpic.service -f` | Logs anzeigen |
+| `systemctl --user start/stop/restart webpic.service` | User-Service starten/stoppen/neu starten (falls User-Service eingerichtet) |
+| `sudo systemctl start/stop/restart webpic.service` | System-Service starten/stoppen/neu starten (falls System-Service eingerichtet) |
+| `journalctl --user -u webpic.service -f` | Logs des User-Services anzeigen |
+| `sudo journalctl -u webpic.service -f` | Logs des System-Services anzeigen |
 
 Bilder-Formate: `.jpg` `.jpeg` `.png` `.webp` `.gif` `.bmp` `.tif` `.tiff` `.avif`
 (recursiv im jeweiligen Galerie-Ordner).
@@ -164,19 +172,33 @@ Bequemer als manuelles Editieren: `edit-gallery.sh` (listet alle Galerien,
   nach `~/.local`), klont/aktualisiert das Repo nach
   `~/.local/share/webpic` (überschreibbar via `WEBPIC_DIR`), fragt den Port
   und optional die Bind-Adresse ab (Validierung via `check-host.js`),
-  `npm install`, systemd-User-Unit + Start. Keine Galerien.
+  `npm install`, Service-Setup via `setup-service.sh`. Keine Galerien.
 - `add-gallery.sh` – interaktiver Wizard: Slug-Validierung, Pfad-Prüfung,
   optional Anzeigename + Beschreibung, Eintrag in `config.json`, dann
   Vorgenerierung aller Thumbnails + Vorschauen der neuen Galerie
-  (`generate-images.js`, mit Fortschrittsanzeige), Service-Neustart.
+  (`generate-images.js`, mit Fortschrittsanzeige), Service-Neustart via
+  `restart-service.sh`.
 - `edit-gallery.sh` – interaktiver Editor: listet alle bestehenden Galerien
   (Auswahl per Nummer), ändert slug/imageDir/displayName/description der
   Auswahl (mit Validierung; `-` löscht optionale Felder, unbekannte Felder
-  bleiben erhalten), Service-Neustart.
+  bleiben erhalten), Service-Neustart via `restart-service.sh`.
 - `update.sh` – In-Place-Update: Backup der `config.json`, `git pull`,
   `npm install`, Config-Übersetzung via `migrate-config.js`, optional
   `--ip <adresse>` (setzt die Bind-Adresse, validiert via `check-host.js`),
-  Service-Neustart. Bestehende Galerien bleiben immer erhalten.
+  Service-Neustart via `restart-service.sh` (bei Fehler: neu einrichten via
+  `setup-service.sh`). Bestehende Galerien bleiben immer erhalten.
+- `setup-service.sh` – richtet den systemd-Service ein und startet ihn:
+  zuerst als User-Service (`~/.config/systemd/user/webpic.service`, mit
+  `loginctl enable-linger`, damit er auch nach dem Reboot läuft). Ist der
+  User-Bus nicht verfügbar (z. B. root per SSH ohne User-Session),
+  automatisch als System-Service (`/etc/systemd/system/webpic.service`,
+  root oder sudo nötig; bei Non-Root-Installation mit `User=`/`Group=`).
+  Von `install.sh`/`update.sh` aufgerufen, auch manuell ausführbar.
+- `restart-service.sh` – startet den Service neu: den System-Service (wenn
+  die zugehörige Unit-Datei existiert und er aktiv ist), sonst den
+  User-Service. Schlägt fehl mit Hinweis auf `setup-service.sh`, wenn
+  keiner der beiden läuft. Von `add-gallery.sh`/`edit-gallery.sh`/`update.sh`
+  aufgerufen.
 - `migrate-config.js` – übersetzt die `config.json` in das aktuelle Format
   (versionsbasierte Migrationen über das Feld `configVersion`). Alte
   Schreibweisen (`name`/`path`/`dir` statt `slug`/`imageDir`, `~`-Pfade)

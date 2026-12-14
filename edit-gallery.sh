@@ -138,19 +138,20 @@ IDX="$IDX" NEW_SLUG="$NEW_SLUG" NEW_DIR="$NEW_DIR" NEW_NAME="$NEW_NAME" NEW_DESC
 
 # --- Kurze Zusammenfassung + Service-Neustart ---
 PORT=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.json","utf8")).port || 8420)')
+HOST=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.json","utf8")).bindAddress || "127.0.0.1")')
 SUMMARY=$(node -e '
-  const cfg = JSON.parse(require("fs").readFileSync("config.json","utf8"));
+  const cfg = JSON.parse(require("fs").readFileSync("config.json", "utf8"));
   const g = cfg.galleries[Number(process.env.IDX) - 1];
   console.log(`/${g.slug} → ${g.imageDir}` + (g.displayName ? ` (Anzeigename: ${g.displayName})` : "") + (g.description ? ` – ${g.description}` : ""));
 ')
 echo ""
 echo "Galerie aktualisiert:"
 echo "  $SUMMARY"
-echo "  Jetzt erreichbar unter: http://127.0.0.1:$PORT/$NEW_SLUG/"
 
-if systemctl --user restart webpic.service 2>/dev/null; then
-  echo "Service neu gestartet."
+if ./restart-service.sh; then
+  echo "Jetzt erreichbar unter: http://$HOST:$PORT/$NEW_SLUG/"
 else
-  echo "Hinweis: systemd-Service nicht (automatisch) neu gestartet."
-  echo "Nach einem Neustart von 'node server.js' gilt die Änderung."
+  echo "Hinweis: Der Service wurde nicht (automatisch) neu gestartet."
+  echo "Nach einem Start von 'node server.js' gilt die Änderung"
+  echo "(erreichbar unter http://$HOST:$PORT/$NEW_SLUG/)."
 fi

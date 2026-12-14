@@ -8,7 +8,8 @@
 # Node.js + npm – per System-Paketmanager oder, falls nötig, als
 # offizieller Node.js-Binary nach ~/.local), holt das Repo, fragt den
 # Port und optional die Bind-Adresse für externen Zugriff (IP oder
-# Domain) ab und richtet den systemd-User-Service ein.
+# Domain) ab und richtet den systemd-Service ein (User-Service;
+# auf Servern ohne User-Session automatisch als System-Service).
 # Galerien werden NICHT angelegt – das macht danach ./add-gallery.sh.
 set -euo pipefail
 
@@ -180,35 +181,23 @@ npm install
 # --- 6. config.json ins aktuelle Format übersetzen (Galerien bleiben erhalten) ---
 node migrate-config.js config.json
 
-# --- 7. systemd-User-Service einrichten und starten ---
-UNIT_DIR="$HOME/.config/systemd/user"
-mkdir -p "$UNIT_DIR"
-cat > "$UNIT_DIR/webpic.service" <<EOF
-[Unit]
-Description=Webpic Bilder-Viewer
-After=network.target
-
-[Service]
-WorkingDirectory=$INSTALL_DIR
-ExecStart=$(command -v node) server.js
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-EOF
-
-if systemctl --user daemon-reload 2>/dev/null && systemctl --user enable --now webpic.service 2>/dev/null; then
+# --- 7. systemd-Service einrichten und starten ---
+# setup-service.sh richtet zuerst den User-Service ein und startet ihn
+# (mit enable-linger, damit er auch nach Logout/Reboot läuft). Greift das
+# nicht – z. B. root per SSH ohne User-Session-Bus –, richtet es den
+# Service als System-Service ein (root oder sudo nötig).
+if ./setup-service.sh; then
   echo ""
   echo "=== Fertig ==="
-  echo "Webpic läuft als systemd-User-Service unter: http://${BIND_ADDRESS:-127.0.0.1}:$PORT"
-  echo "Logs:  journalctl --user -u webpic.service -f"
+  echo "Webpic ist als systemd-Service eingerichtet und läuft."
+  echo "Erreichbar unter: http://${BIND_ADDRESS:-127.0.0.1}:$PORT"
   echo "Galerie anlegen:  $INSTALL_DIR/add-gallery.sh"
   echo "Update:           $INSTALL_DIR/update.sh"
 else
   echo ""
   echo "=== Installation abgeschlossen ==="
-  echo "Der systemd-User-Service konnte nicht (automatisch) gestartet werden"
-  echo "(z. B. ohne offene User-Session). Manuell starten:"
+  echo "Der Service konnte nicht (automatisch) eingerichtet werden."
+  echo "Manuell starten:"
   echo "  cd $INSTALL_DIR && node server.js"
   echo "Galerie anlegen:  $INSTALL_DIR/add-gallery.sh"
   echo "Update:           $INSTALL_DIR/update.sh"

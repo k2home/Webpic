@@ -81,11 +81,11 @@ node generate-images.js "$SLUG" || echo "Hinweis: Nicht alle Bilder konnten erze
 
 # --- Service neu starten, damit die neue Galerie geladen wird ---
 PORT=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.json","utf8")).port || 8420)')
-if systemctl --user restart webpic.service 2>/dev/null; then
-  echo "Service neu gestartet."
-  echo "Jetzt erreichbar unter: http://127.0.0.1:$PORT/$SLUG/"
+HOST=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.json","utf8")).bindAddress || "127.0.0.1")')
+if ./restart-service.sh; then
+  echo "Jetzt erreichbar unter: http://$HOST:$PORT/$SLUG/"
 else
-  echo "Hinweis: systemd-Service nicht gestartet (kein User-Service aktiv?)."
-  echo "Nach einem Neustart von 'node server.js' ist die Galerie unter"
-  echo "http://127.0.0.1:$PORT/$SLUG/ erreichbar."
+  echo "Hinweis: Der Service wurde nicht (automatisch) neu gestartet."
+  echo "Nach einem Start von 'node server.js' ist die Galerie unter"
+  echo "http://$HOST:$PORT/$SLUG/ erreichbar."
 fi
